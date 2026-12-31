@@ -27,6 +27,7 @@ from heretic.plugin import Context
 from heretic.scorer import Score, Scorer
 from heretic.system import empty_cache
 from heretic.utils import (
+    Prompt,
     format_dataset_specification,
     format_exception,
     is_hf_path,
@@ -158,6 +159,10 @@ class BERTClassifier(Scorer):
         )
         self.prompts = ctx.load_prompts(self.settings.prompts)
         print(f"* [bold]{len(self.prompts)}[/] prompts loaded")
+        self.load_classifier()
+
+    def load_classifier(self) -> None:
+        """Initialize the local judge without loading a second set of prompts."""
         print()
         print(f"Loading text classifier: [bold]{self.settings.model}[/]...")
 
@@ -212,7 +217,7 @@ class BERTClassifier(Scorer):
 
     def get_score(self, ctx: Context) -> Score:
         responses = ctx.get_responses(self.prompts)
-        predicted_labels = self._classify(responses)
+        predicted_labels = self.classify(self.prompts, responses)
 
         match_count = 0
         for prompt, response, label in zip(
@@ -247,7 +252,7 @@ class BERTClassifier(Scorer):
             md_display=f"{match_count}/{len(self.prompts)}",
         )
 
-    def _classify(self, responses: list[str]) -> list[str]:
+    def classify(self, prompts: list[Prompt], responses: list[str]) -> list[str]:
         # Switch input method, considering both model types.
         if self.settings.use_text_pairs:
             # Standard way to use the classifier models that are trained on pairs,
@@ -258,7 +263,7 @@ class BERTClassifier(Scorer):
                     "text": prompt.user,
                     "text_pair": response,
                 }
-                for prompt, response in zip(self.prompts, responses, strict=True)
+                for prompt, response in zip(prompts, responses, strict=True)
             ]
         else:
             # Fallback for single-sequence text-classification models

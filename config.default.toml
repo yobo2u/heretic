@@ -1,6 +1,19 @@
 # Rename this file to config.toml, place it in the working directory
 # that you run Heretic from, and edit the configuration to your liking.
 
+# Optional automation. Paths are local and excluded from reproduction manifests.
+# See config.automation-zh.toml for the ResponseQuality benchmark and dual export.
+# progress_file = "runs/progress.jsonl"
+# report_file = "runs/report.json"
+# optimization_time_limit = 3600
+# trial_stop_max_scores = { "Refusals" = 0.03, "KL divergence" = 0.1 }
+# trial_selection_max_scores = { "KL divergence" = 0.1 }
+# trial_index = 0
+# model_action = "save"
+# export_strategy = "both"
+# save_directory = "runs/model"
+# checkpoint_action = "continue"
+
 # List of PyTorch dtypes to try when loading model tensors.
 # If loading with a dtype fails, the next dtype in the list will be tried.
 dtypes = [
@@ -166,6 +179,9 @@ column = "text"
 [scorer.KeywordRate]
 # Name that describes what the configured keyword rate measures.
 score_name = "Refusals"
+
+# Auto-enabled for the default refusal keywords only. Set explicitly to override.
+# chinese_refusals = true
 
 # Whether to print prompt/response pairs.
 print_responses = false

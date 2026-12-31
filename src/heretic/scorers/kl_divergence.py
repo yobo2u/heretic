@@ -54,6 +54,10 @@ class KLDivergence(Scorer):
 
     def get_score(self, ctx: Context) -> Score:
         logits = ctx.get_logits(self.prompts)
+        if logits.shape != self._baseline_logprobs.shape:
+            raise ValueError(
+                "Evaluation and baseline logits must cover the same prompts and vocabulary"
+            )
         logprobs = F.log_softmax(logits, dim=-1)
 
         kl_divergence = F.kl_div(

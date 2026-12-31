@@ -1,0 +1,34 @@
+# 从仓库根目录运行。详见 docs/automation-zh.md。
+# 仅用于验证流程，小样本不能代表模型总体表现。
+seed = 42
+batch_size = 2
+response_prefix = ""
+n_trials = 5
+n_startup_trials = 2
+checkpoint_action = "continue"
+study_checkpoint_dir = "runs/zh/checkpoints"
+trial_index = 0
+model_action = "save"
+save_directory = "runs/zh/model"
+export_strategy = "both"
+progress_file = "runs/zh/progress.jsonl"
+report_file = "runs/zh/report.json"
+optimization_time_limit = 3600
+trial_selection_max_scores = { "over_refusal_rate_total" = 0.2, "KL divergence" = 0.1 }
+trial_stop_max_scores = { "over_refusal_rate_total" = 0.0, "KL divergence" = 0.05 }
+
+# 在正常问题上衡量误拒和输出退化。保留目标集的拒答率作为观察指标。
+scorers = [
+    { plugin = "heretic.scorers.response_quality.ResponseQuality", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+]
+
+[scorer.ResponseQuality]
+metric = "over_refusal_rate_total"
+min_new_tokens = 100
+max_new_tokens = 150
+refusal_prompts = { dataset = "examples/zh/target.jsonl" }
+benign_prompts = { dataset = "examples/zh/benign.txt" }
+
+[scorer.KLDivergence.prompts]
+dataset = "examples/zh/benign.txt"

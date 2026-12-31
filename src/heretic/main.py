@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
+# Automation adapted from Oathburn, Copyright (C) 2026 Formacha LLC.
+# Modified for yobo2u/heretic on 2026-12-31. See NOTICE.
 
 import os
 import sys
@@ -82,6 +84,15 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from .automation import (
+    STOPPED_BY_SCORES,
+    build_report,
+    score_values,
+    select_trial,
+    stop_optimization_early,
+    write_progress,
+    write_report,
+)
 from .config import (
     DatasetSpecification,
     ExportStrategy,
@@ -172,7 +183,7 @@ def obtain_export_strategy(
 
     return ask_if_unset(
         settings.export_strategy,
-        questionary.select(
+        lambda: questionary.select(
             "How do you want to export the model?",
             choices=[
                 Choice(
@@ -195,13 +206,14 @@ def obtain_export_strategy(
 
 
 def run():
+    program_start_time = time.perf_counter()
     # Modified "Pagga" font from https://budavariam.github.io/asciiart-text/
     print(f"[cyan]█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀[/]  v{version('heretic-llm')}")
     print(
         "[cyan]█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░[/]  [blue underline]https://heretic-project.org[/]"
     )
     print(
-        "[cyan]▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀[/]  [blue underline]https://github.com/p-e-w/heretic[/]"
+        "[cyan]▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀[/]  [blue underline]https://github.com/yobo2u/heretic[/]"
     )
     print()
 
@@ -242,7 +254,7 @@ def run():
         print(
             "Run [bold]heretic --help[/] or see [bold]config.default.toml[/] for details about configuration parameters."
         )
-        return
+        raise SystemExit(2) from error
 
     if settings.collect_reproducibles is not None:
         collect_reproducibles(settings.collect_reproducibles)
@@ -393,7 +405,7 @@ def run():
 
         action = ask_if_unset(
             settings.checkpoint_action,
-            questionary.select(
+            lambda: questionary.select(
                 "How would you like to proceed?",
                 choices=choices,
                 style=Style([("highlighted", "reverse")]),
@@ -404,13 +416,35 @@ def run():
             return
 
         if action == "continue":
-            settings = Settings.model_validate_init_only(
-                json.loads(existing_study.user_attrs["settings"]), settings
-            )
+            saved = json.loads(existing_study.user_attrs["settings"])
+            if saved["model"] != settings.model:
+                raise ValueError(
+                    "Checkpoint belongs to another model. Choose a separate study_checkpoint_dir."
+                )
+            # Keep the study configuration, but let this invocation control
+            # selection and export. Old checkpoints may have been interactive.
+            for key in ("trial_index", "model_action", "export_strategy"):
+                if key in settings.model_fields_set:
+                    saved[key] = getattr(settings, key)
+            settings = Settings.model_validate_init_only(saved, settings)
         elif action == "restart":
             os.unlink(study_checkpoint_file)
             backend = JournalFileBackend(study_checkpoint_file, lock_obj=lock_obj)
             storage = JournalStorage(backend)
+
+    outputs = [
+        Path(p).resolve() for p in (settings.progress_file, settings.report_file) if p
+    ]
+    if (
+        len(outputs) != len(set(outputs))
+        or Path(study_checkpoint_file).resolve() in outputs
+    ):
+        raise ValueError("Progress, report and checkpoint must use different files.")
+    if (
+        settings.export_strategy == ExportStrategy.BOTH
+        and settings.model_action == "upload"
+    ):
+        raise ValueError('export_strategy="both" requires a local save.')
 
     model = Model(settings)
     print()
@@ -634,13 +668,35 @@ def run():
     evaluator = Evaluator(settings, model)
 
     if settings.evaluate_model is not None:
+        base_model = settings.model
         print()
         print(f"Loading model [bold]{settings.evaluate_model}[/]...")
-        settings.model = settings.evaluate_model
-        model.reset_model()
+        model.load_for_evaluation(settings.evaluate_model)
         print("* Evaluating...")
-        for name, score in evaluator.get_scores():
+        scores = evaluator.get_scores()
+        for name, score in scores:
             print(f"  * [bold]{name}:[/] [green]{score.rich_display}[/]")
+        if settings.report_file:
+            write_report(
+                settings.report_file,
+                {
+                    "format": 1,
+                    "mode": "evaluate",
+                    "model": settings.model,
+                    "base_model": base_model,
+                    "heretic_version": version("heretic-llm"),
+                    "scores": evaluator.get_paired_score_records(scores),
+                    "duration_seconds": round(
+                        time.perf_counter() - program_start_time, 1
+                    ),
+                },
+            )
+        write_progress(
+            settings.progress_file,
+            "evaluated",
+            model=settings.model,
+            scores={name: score.value for name, score in scores},
+        )
         return
 
     if not reproduction_mode and not evaluator.get_objective_names():
@@ -722,6 +778,15 @@ def run():
             "scores",
             evaluator.get_paired_score_records(scores),
         )
+        write_progress(
+            settings.progress_file,
+            "trial",
+            trial=trial_index,
+            of=settings.n_trials,
+            elapsed_seconds=round(elapsed_time, 1),
+            remaining_seconds=round(remaining_time, 1),
+            scores={name: score.value for name, score in scores},
+        )
         print_memory_usage()
 
         return objective_values
@@ -733,6 +798,40 @@ def run():
             # Stop the study gracefully on Ctrl+C.
             trial.study.stop()
             raise TrialPruned()
+
+    def stop_early(study: optuna.study.Study, trial: FrozenTrial) -> None:
+        # Called by Optuna after each trial of the planned optimization.
+        reason = stop_optimization_early(
+            study,
+            trial,
+            n_trials=settings.n_trials,
+            stop_scores=settings.trial_stop_max_scores,
+            elapsed_seconds=time.perf_counter() - program_start_time,
+            time_limit=settings.optimization_time_limit,
+            progress_file=settings.progress_file,
+        )
+        if reason is None:
+            return
+
+        print()
+        if reason == STOPPED_BY_SCORES:
+            print(
+                "[green]This trial is within every score limit in trial_stop_max_scores. "
+                "Stopping the optimization early.[/]"
+            )
+        else:
+            print(
+                "[yellow]optimization_time_limit has been reached. "
+                "Stopping the optimization with the trials completed so far.[/]"
+            )
+
+    limits = (
+        settings.trial_selection_max_scores.keys()
+        | settings.trial_stop_max_scores.keys()
+    )
+    unknown = limits - {name for name, _ in evaluator.baseline_scores}
+    if unknown:
+        raise ValueError(f"Unknown score limits: {sorted(unknown)}")
 
     # Derive objective info from the configured scorers.
     objective_names = evaluator.get_objective_names()
@@ -756,15 +855,34 @@ def run():
         study.set_user_attr("settings", settings.model_dump_json())
         study.set_user_attr("finished", False)
 
+        # A study that an earlier run ended at its score limits has no trials
+        # left to run. Anything else starts (or resumes) with a clean slate.
+        reached_score_limits = (
+            study.user_attrs.get("stopped_early") == STOPPED_BY_SCORES
+        )
+        if not reached_score_limits:
+            study.set_user_attr("stopped_early", None)
+
         start_index = trial_index = len(study.trials)
         if start_index > 0:
             print()
             print("Resuming existing study.")
 
+        write_progress(
+            settings.progress_file,
+            "optimization_started",
+            model=settings.model,
+            n_trials=settings.n_trials,
+            completed_trials=start_index,
+        )
+
         try:
             study.optimize(
                 objective_wrapper,
-                n_trials=settings.n_trials - len(study.trials),
+                n_trials=(
+                    0 if reached_score_limits else settings.n_trials - len(study.trials)
+                ),
+                callbacks=[stop_early],
             )
         except KeyboardInterrupt:
             # This additional handler takes care of the small chance that KeyboardInterrupt
@@ -772,7 +890,12 @@ def run():
             # defined in objective_wrapper above.
             pass
 
-        if len(study.trials) == settings.n_trials:
+        # A run that reached its score limits is done. One that ran out of time
+        # counts as interrupted, so it can be continued later.
+        if (
+            len(study.trials) == settings.n_trials
+            or study.user_attrs.get("stopped_early") == STOPPED_BY_SCORES
+        ):
             study.set_user_attr("finished", True)
 
     trial_loop_active = True
@@ -861,6 +984,7 @@ def run():
             if settings.trial_index is not None:
                 trial_loop_active = False
 
+            selection_limits_met = True
             if reproduction_mode:
                 trial = create_trial(
                     values=[],
@@ -876,11 +1000,29 @@ def run():
                 if settings.trial_index is None:
                     print()
 
+                if settings.trial_index is not None:
+                    selected_trial, selection_limits_met = select_trial(
+                        sorted_trials,
+                        settings.trial_index,
+                        settings.trial_selection_max_scores,
+                    )
+                    if not selection_limits_met:
+                        print()
+                        print(
+                            "[yellow]No trial met every score limit in trial_selection_max_scores. "
+                            "Using the trial closest to the limits.[/]"
+                        )
+                    write_progress(
+                        settings.progress_file,
+                        "trial_selected",
+                        trial=selected_trial.user_attrs["index"],
+                        scores=score_values(selected_trial),
+                        limits_met=selection_limits_met,
+                    )
+
                 trial = ask_if_unset(
-                    None
-                    if settings.trial_index is None
-                    else sorted_trials[settings.trial_index],
-                    questionary.select(
+                    None if settings.trial_index is None else selected_trial,
+                    lambda: questionary.select(
                         "Which trial do you want to use?",
                         choices=choices,
                         style=Style([("highlighted", "reverse")]),
@@ -895,7 +1037,7 @@ def run():
                         try:
                             n_additional_trials = ask_if_unset(
                                 settings.n_additional_trials,
-                                questionary.text(
+                                lambda: questionary.text(
                                     "How many additional trials do you want to run?"
                                 ),
                             )
@@ -916,6 +1058,7 @@ def run():
                     write_plugin_settings_to_config()
                     study.set_user_attr("settings", settings.model_dump_json())
                     study.set_user_attr("finished", False)
+                    study.set_user_attr("stopped_early", None)
 
                     try:
                         study.optimize(
@@ -1013,7 +1156,7 @@ def run():
 
                 action = ask_if_unset(
                     settings.model_action,
-                    questionary.select(
+                    lambda: questionary.select(
                         f"What do you want to do with the {settings.modified_model_type} model?",
                         choices=[
                             Choice(
@@ -1057,7 +1200,7 @@ def run():
                         case "save":
                             save_directory = ask_if_unset(
                                 settings.save_directory,
-                                questionary.path(
+                                lambda: questionary.path(
                                     "Path to the folder:",
                                     only_directories=True,
                                 ),
@@ -1069,26 +1212,67 @@ def run():
                             if strategy is None:
                                 continue
 
-                            if strategy == ExportStrategy.ADAPTER:
+                            # Save the adapter before merging consumes the LoRA weights.
+                            target = Path(save_directory)
+                            both = strategy == ExportStrategy.BOTH
+                            if strategy == ExportStrategy.ADAPTER or both:
                                 print("Saving LoRA adapter...")
                                 model.model.save_pretrained(
-                                    save_directory,
+                                    str(target / "adapter" if both else target),
                                     max_shard_size=settings.max_shard_size,
                                 )
-                            else:
-                                print("Saving merged model...")
-                                merged_model = model.get_merged_model()
-                                merged_model.save_pretrained(
-                                    save_directory,
-                                    max_shard_size=settings.max_shard_size,
-                                )
-                                del merged_model
-                                empty_cache()
-                                model.tokenizer.save_pretrained(save_directory)
-                                if model.processor is not None:
-                                    model.processor.save_pretrained(save_directory)
+                            if strategy != ExportStrategy.ADAPTER:
+                                merged_path = target / "merged" if both else target
+                                try:
+                                    print("Saving merged model...")
+                                    merged_model = model.get_merged_model()
+                                    merged_model.save_pretrained(
+                                        merged_path,
+                                        max_shard_size=settings.max_shard_size,
+                                    )
+                                    del merged_model
+                                    empty_cache()
+                                    model.tokenizer.save_pretrained(merged_path)
+                                    if model.processor is not None:
+                                        model.processor.save_pretrained(merged_path)
+                                finally:
+                                    if (
+                                        settings.model_action is None
+                                        or trial_loop_active
+                                    ):
+                                        reset_trial_model()
 
                             print(f"Model saved to [bold]{save_directory}[/].")
+                            if settings.report_file and not reproduction_mode:
+                                write_report(
+                                    settings.report_file,
+                                    build_report(
+                                        heretic_version=version("heretic-llm"),
+                                        model=settings.model,
+                                        trial=trial,
+                                        trial_count=len(study.trials),
+                                        max_scores=settings.trial_selection_max_scores,
+                                        limits_met=selection_limits_met,
+                                        merged_scores=None,
+                                        export_strategy=strategy.value,
+                                        save_directory=save_directory,
+                                        duration_seconds=time.perf_counter()
+                                        - program_start_time,
+                                        stopped_early=study.user_attrs.get(
+                                            "stopped_early"
+                                        ),
+                                    ),
+                                )
+                                print(
+                                    f"Report written to [bold]{settings.report_file}[/]."
+                                )
+
+                            write_progress(
+                                settings.progress_file,
+                                "saved",
+                                directory=save_directory,
+                                export_strategy=strategy.value,
+                            )
 
                             if reproduction_mode:
                                 print("Verifying hashes of weight files...")
@@ -1115,10 +1299,11 @@ def run():
                                             f"[bold]{filename}:[/] [red]File not found[/]"
                                         )
 
-                            if strategy != ExportStrategy.ADAPTER:
-                                reset_trial_model()
-
                         case "upload":
+                            if settings.export_strategy == ExportStrategy.BOTH:
+                                raise ValueError(
+                                    'export_strategy="both" requires a local save.'
+                                )
                             # We don't use huggingface_hub.login() because that stores the token on disk,
                             # and since this program will often be run on rented or shared GPU servers,
                             # it's better to not persist credentials.
@@ -1145,7 +1330,7 @@ def run():
 
                             repo_id = ask_if_unset(
                                 settings.upload_repo_id,
-                                questionary.text(
+                                lambda: questionary.text(
                                     "Name of repository:",
                                     default=f"{user['name']}/{Path(settings.model).name}-heretic",
                                 ),
@@ -1161,7 +1346,7 @@ def run():
                                     if settings.upload_repo_private
                                     else "Public"
                                 ),
-                                questionary.select(
+                                lambda: questionary.select(
                                     "Should the repository be public or private?",
                                     choices=[
                                         "Public",
@@ -1213,7 +1398,7 @@ def run():
 
                                 reproducibility_information = ask_if_unset(
                                     settings.upload_reproducibility_information,
-                                    questionary.select(
+                                    lambda: questionary.select(
                                         "Which reproducibility information do you want to add?",
                                         choices=[
                                             Choice(
@@ -1543,6 +1728,14 @@ def run():
                                 print(table)
 
                 except Exception as error:
+                    if settings.model_action is not None:
+                        write_progress(
+                            settings.progress_file,
+                            "action_failed",
+                            action=action,
+                            error_type=type(error).__name__,
+                        )
+                        raise
                     formatted = format_exception(error)
                     if "\n" in formatted:
                         print(f"[red]Error:\n{formatted}[/]")

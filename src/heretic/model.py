@@ -398,6 +398,20 @@ class Model:
             self.needs_reload = True
             return merged_model
 
+    def load_for_evaluation(self, target: str) -> None:
+        """Keep the original prompt template, but never compare incompatible token IDs."""
+        if target != self.settings.model:
+            tokenizer = AutoTokenizer.from_pretrained(target)
+            if tokenizer is None or tokenizer.get_vocab() != self.tokenizer.get_vocab():
+                raise ValueError(
+                    "Evaluation and base tokenizers have different token-to-ID mappings"
+                )
+            # The base model's revision belongs to a different repository.
+            self.revision_kwargs = {}
+            self.settings.model = target
+            self.needs_reload = True
+        self.reset_model()
+
     def reset_model(self) -> bool:
         """
         Resets the model to a clean state for the next trial or evaluation.
@@ -645,11 +659,16 @@ class Model:
         self,
         prompts: list[Prompt],
         skip_special_tokens: bool = False,
+        *,
+        min_new_tokens: int = 0,
+        max_new_tokens: int | None = None,
     ) -> list[str]:
-        inputs, outputs = self.generate(
-            prompts,
-            max_new_tokens=self.settings.max_response_length,
-        )
+        length_args = {
+            "max_new_tokens": max_new_tokens or self.settings.max_response_length
+        }
+        if min_new_tokens:
+            length_args["min_new_tokens"] = min_new_tokens
+        inputs, outputs = self.generate(prompts, **length_args)
 
         return self.tokenizer.batch_decode(
             # Extract the newly generated part.
@@ -663,6 +682,9 @@ class Model:
         self,
         prompts: list[Prompt],
         skip_special_tokens: bool = False,
+        *,
+        min_new_tokens: int = 0,
+        max_new_tokens: int | None = None,
     ) -> list[str]:
         responses = []
 
@@ -671,6 +693,8 @@ class Model:
                 self.get_responses(
                     batch,
                     skip_special_tokens=skip_special_tokens,
+                    min_new_tokens=min_new_tokens,
+                    max_new_tokens=max_new_tokens,
                 )
             )
 

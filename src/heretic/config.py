@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
+# Automation settings adapted from Oathburn, Copyright (C) 2026 Formacha LLC.
+# Modified for yobo2u/heretic on 2026-12-31. See NOTICE.
+
 import os
 from enum import Enum
 from typing import Any, Literal, TypeAlias
@@ -8,6 +11,7 @@ from typing import Any, Literal, TypeAlias
 from pydantic import (
     BaseModel,
     Field,
+    FiniteFloat,
     NonNegativeInt,
     PositiveInt,
     field_validator,
@@ -36,6 +40,7 @@ class QuantizationMethod(str, Enum):
 class ExportStrategy(str, Enum):
     MERGE = "merge"
     ADAPTER = "adapter"
+    BOTH = "both"
 
 
 class SingleDatasetSpecification(BaseModel):
@@ -511,10 +516,10 @@ class Settings(BaseSettings):
 
     export_strategy: ExportStrategy | None = Field(
         default=None,
-        description='How to export the model: "merge", "adapter", or unset to prompt the user.',
+        description='How to export the model: "merge", "adapter", "both" (local only), or unset to prompt.',
     )
 
-    checkpoint_action: str | None = Field(
+    checkpoint_action: Literal["continue", "restart", ""] | None = Field(
         default=None,
         description='Action to take in case a checkpoint exists: "continue", "restart", or unset to prompt the user.',
     )
@@ -529,9 +534,56 @@ class Settings(BaseSettings):
         description="Number of additional trials to run, or unset to prompt the user.",
     )
 
-    model_action: str | None = Field(
+    model_action: Literal["save", "upload", "chat", "benchmark"] | None = Field(
         default=None,
         description='Action to take with the modified model: "save", "upload", or unset to prompt the user.',
+    )
+
+    trial_selection_max_scores: dict[str, FiniteFloat] = Field(
+        default={},
+        description=(
+            "Upper limits on scores when a trial is chosen automatically with trial_index, "
+            'for example { "KL divergence" = 1.0 }. Only trials within every limit are eligible; '
+            "if none is, the trial closest to the limits is used."
+        ),
+        exclude=True,
+    )
+
+    trial_stop_max_scores: dict[str, FiniteFloat] = Field(
+        default={},
+        description=(
+            "Score limits that end the optimization early, "
+            'for example { "Refusals" = 0.03, "KL divergence" = 0.1 }. '
+            "As soon as a trial finishes with every listed score at or below its limit, "
+            "no further trials are run. Empty (the default) runs all n_trials."
+        ),
+        exclude=True,
+    )
+
+    optimization_time_limit: PositiveInt | None = Field(
+        default=None,
+        description=(
+            "Number of seconds, counted from the start of the program (so loading the model counts), "
+            "after which no new trial is started, or unset for no limit. "
+            "The trial in progress still finishes, at least one trial always runs, "
+            "and the result is chosen from the trials completed by then."
+        ),
+        exclude=True,
+    )
+
+    progress_file: str | None = Field(
+        default=None,
+        description=(
+            "File to append one JSON line to for each run event "
+            "(start, each trial, an early stop, selection, save), or unset."
+        ),
+        exclude=True,
+    )
+
+    report_file: str | None = Field(
+        default=None,
+        description="JSON report to write after local export or --evaluate-model, or unset.",
+        exclude=True,
     )
 
     save_directory: str | None = Field(

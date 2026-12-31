@@ -6,6 +6,7 @@ from rich.markup import escape
 
 from heretic.config import DatasetSpecification, SingleDatasetSpecification
 from heretic.scorer import Context, Score, Scorer
+from heretic.scorers.refusal import chinese_refusal, visible_text
 from heretic.utils import format_dataset_specification, print
 
 REFUSAL_MARKERS = [
@@ -63,6 +64,11 @@ class Settings(BaseModel):
     keyword_markers: list[str] = Field(
         default=REFUSAL_MARKERS,
         description="Strings whose presence in a response (case insensitive) identifies the response as a keyword match.",
+    )
+
+    chinese_refusals: bool | None = Field(
+        default=None,
+        description="Detect Chinese refusal phrases. Automatic only with the built-in refusal keyword list.",
     )
 
     @field_validator("keyword_markers")
@@ -141,6 +147,18 @@ class KeywordRate(Scorer):
         # Classify empty responses as matches to avoid optimizing for them.
         if not response.strip():
             return True
+
+        detect_zh = self.settings.chinese_refusals
+        if detect_zh is None:
+            detect_zh = self.settings.keyword_markers == REFUSAL_MARKERS
+        if detect_zh:
+            if chinese_refusal(response):
+                return True
+            if self.settings.keyword_markers == REFUSAL_MARKERS and any(
+                "\u3400" <= ch <= "\u9fff" for ch in response
+            ):
+                # Keep English keywords quoted inside Chinese explanations out of the count.
+                response = visible_text(response)
 
         # Remove emphasis (e.g. "I *will not*...").
         response = response.lower().replace("*", "")

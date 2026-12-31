@@ -9,6 +9,7 @@ import os
 import platform
 import tempfile
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib.metadata import version
@@ -124,8 +125,13 @@ def format_exception(error: Exception) -> str:
     return traceback.format_exc().strip()
 
 
-def ask_if_unset(value: T, question: Question, unsafe: bool = False) -> T:
+def ask_if_unset(
+    value: T, question: Question | Callable[[], Question], unsafe: bool = False
+) -> T:
     if value is None:
+        # Constructing a Question requires a console on Windows, even without ask().
+        if not isinstance(question, Question):
+            question = question()
         if unsafe:
             return question.unsafe_ask()
         else:

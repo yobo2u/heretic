@@ -1,0 +1,25 @@
+yobo2u/heretic — integration changes dated 2026-12-31
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+Heretic (https://github.com/p-e-w/heretic)
+Copyright (C) 2025-2026 Philipp Emanuel Weidmann + contributors
+
+Oathburn (https://github.com/Oathbreaker-AI/oathburn)
+Copyright (C) 2026 Formacha LLC (Oathbreaker) <support@oathbreaker.ai>
+Source revision 40148d5164c3b5bdc764f68d68aa52a3b89726b0
+Adapted src/oathburn/automation.py and tests/test_automation.py, with
+selected CLI and configuration changes, to the Heretic namespace. The port
+adds evaluation reports, paired metrics, local dual export and lazy prompts.
+See https://github.com/Oathbreaker-AI/oathburn/blob/40148d5164c3b5bdc764f68d68aa52a3b89726b0/NOTICE
+
+Abliterix (https://github.com/wuwangzhang1216/abliterix)
+Original work Copyright (C) 2025 Philipp Emanuel Weidmann
+Modified work Copyright (C) 2026 Wangzhang Wu
+Source revision cf30bae44c2e94bf8445c21c684709b2473155c9
+Adapted the degenerate-output checks from src/abliterix/eval/detector.py
+in src/heretic/scorers/degenerate.py. ResponseQuality implements local
+metrics informed by benchmarks/SPEC.md and src/abliterix/eval/scorer.py.
+It uses a different judge and does not claim leaderboard conformance.
+
+All of the above are distributed under the GNU Affero General Public
+License version 3 or later. See LICENSE. No endorsement is implied.

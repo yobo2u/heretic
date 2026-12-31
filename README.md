@@ -1,4 +1,6 @@
-# THIS REPOSITORY HAS BEEN ARCHIVED. See https://github.com/p-e-w/heretic/issues/601 for more information.
+> **yobo2u/heretic** · [中文使用说明](docs/automation-zh.md) · [自动化与双语评测示例](config.automation-zh.toml)
+>
+> This fork adds unattended runs, local dual export, Chinese refusal detection and paired quality reports. Install from this checkout to use these features. The [original upstream](https://github.com/p-e-w/heretic/issues/601) is archived. See [NOTICE](NOTICE) for attribution.
 
 <div align="center">
 
@@ -80,7 +82,8 @@ Prepare a Python 3.10+ environment with PyTorch 2.6+ installed as appropriate
 for your hardware. Then run:
 
 ```sh
-pip install -U heretic-llm
+# From the root of this checkout, with a suitable PyTorch build installed
+python -m pip install -e .
 heretic Qwen/Qwen3-4B-Instruct-2507
 ```
 

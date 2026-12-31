@@ -4,6 +4,7 @@ version = "2.2.0.dev0"
 description = "Training-free language model modification"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Philipp Emanuel Weidmann", email = "pew@worldwidemann.com" }
 ]
@@ -56,9 +57,9 @@ dev = [
 [project.urls]
 Homepage = "https://heretic-project.org"
 Documentation = "https://heretic-project.org/tutorial"
-Repository = "https://github.com/p-e-w/heretic.git"
-Issues = "https://github.com/p-e-w/heretic/issues"
-Changelog = "https://github.com/p-e-w/heretic/releases"
+Repository = "https://github.com/yobo2u/heretic.git"
+Issues = "https://github.com/yobo2u/heretic/issues"
+Changelog = "https://github.com/yobo2u/heretic/commits/master"
 
 [project.scripts]
 heretic = "heretic.main:main"

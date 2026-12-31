@@ -165,17 +165,30 @@ class Context:
     def __init__(self, settings: HereticSettings, model: Model) -> None:
         self._model = model
         self._settings = settings
-        self._responses_cache: dict[tuple[tuple[str, str], ...], list[str]] = {}
+        self._responses_cache: dict[
+            tuple[tuple[tuple[str, str], ...], int, int | None], list[str]
+        ] = {}
 
     def _cache_key(self, prompts: list[Prompt]) -> tuple[tuple[str, str], ...]:
         return tuple((p.system, p.user) for p in prompts)
 
-    def get_responses(self, prompts: list[Prompt]) -> list[str]:
-        """Get model responses (cached within this context)."""
-        key = self._cache_key(prompts)
+    def get_responses(
+        self,
+        prompts: list[Prompt],
+        *,
+        min_new_tokens: int = 0,
+        max_new_tokens: int | None = None,
+    ) -> list[str]:
+        """Cache only responses generated with matching length constraints."""
+        key = (self._cache_key(prompts), min_new_tokens, max_new_tokens)
         if key not in self._responses_cache:
+            limits: dict[str, int] = {}
+            if min_new_tokens:
+                limits["min_new_tokens"] = min_new_tokens
+            if max_new_tokens is not None:
+                limits["max_new_tokens"] = max_new_tokens
             self._responses_cache[key] = self._model.get_responses_batched(
-                prompts, skip_special_tokens=True
+                prompts, skip_special_tokens=True, **limits
             )
         return self._responses_cache[key]
 
